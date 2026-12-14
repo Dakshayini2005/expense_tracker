@@ -1,0 +1,54 @@
+# Start everything:        docker compose up --build
+# Use PostgreSQL instead:  set COMPOSE_DATABASE_URL in .env (see docs/deployment.md), then
+#                          docker compose --profile postgres up --build
+services:
+  api:
+    build: .
+    env_file: .env
+    environment:
+      # Overrides DATABASE_URL from .env so the SQLite file lives on the persistent volume.
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-sqlite:////app/data/expense_tracker.db}
+    ports:
+      - "8000:8000"
+    volumes:
+      - expense_data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  frontend:
+    build: .
+    command: >
+      streamlit run frontend/app.py
+      --server.port=8501 --server.address=0.0.0.0 --server.headless=true
+    environment:
+      API_BASE_URL: http://api:8000/api/v1
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_USER: expense
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-expense}
+      POSTGRES_DB: expense_tracker
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U expense -d expense_tracker"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  expense_data:
+  postgres_data:
